@@ -1,0 +1,275 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Karyawan struct {
+	Nama             string
+	Jabatan          string
+	HariHadir        int
+	HariKerja        int
+	Kinerja          string
+	GajiPokok        int64
+	TunjanganJabatan int64
+	TunjanganHadir   int64
+	BonusKinerja     int64
+	PotonganAbsen    int64
+	GajiBersih       int64
+}
+
+type AturanJabatan struct {
+	Label            string
+	GajiPokok        int64
+	TunjanganJabatan int64
+	UangMakanHarian  int64
+}
+
+var daftarJabatan = map[string]AturanJabatan{
+	"staff": {
+		Label:            "Staf",
+		GajiPokok:        5_000_000,
+		TunjanganJabatan: 750_000,
+		UangMakanHarian:  35_000,
+	},
+	"lead": {
+		Label:            "Kepala Tim",
+		GajiPokok:        8_000_000,
+		TunjanganJabatan: 1_750_000,
+		UangMakanHarian:  50_000,
+	},
+	"manager": {
+		Label:            "Manajer",
+		GajiPokok:        12_500_000,
+		TunjanganJabatan: 3_500_000,
+		UangMakanHarian:  75_000,
+	},
+}
+
+func bacaBaris(pembaca *bufio.Reader, prompt string) string {
+	fmt.Print(prompt)
+	teks, _ := pembaca.ReadString('\n')
+	return strings.TrimSpace(teks)
+}
+
+func bacaTidakKosong(pembaca *bufio.Reader, prompt string) string {
+	nilai := bacaBaris(pembaca, prompt)
+	for nilai == "" {
+		fmt.Println("  [!] Input tidak boleh kosong, coba lagi.")
+		nilai = bacaBaris(pembaca, prompt)
+	}
+	return nilai
+}
+
+func bacaJabatanValid(pembaca *bufio.Reader) string {
+	jabatan := strings.ToLower(bacaBaris(pembaca, "Jabatan (staff/lead/manager): "))
+	for {
+		_, ada := daftarJabatan[jabatan]
+		if ada {
+			return jabatan
+		}
+		fmt.Println("  [!] Jabatan tidak valid. Pilih: staff, lead, atau manager.")
+		jabatan = strings.ToLower(bacaBaris(pembaca, "Jabatan (staff/lead/manager): "))
+	}
+}
+
+func bacaKinerjaValid(pembaca *bufio.Reader) string {
+	kinerja := strings.ToUpper(bacaBaris(pembaca, "Rating kinerja (A/B/C/D): "))
+	for kinerja != "A" && kinerja != "B" && kinerja != "C" && kinerja != "D" {
+		fmt.Println("  [!] Rating tidak valid. Pilih: A, B, C, atau D.")
+		kinerja = strings.ToUpper(bacaBaris(pembaca, "Rating kinerja (A/B/C/D): "))
+	}
+	return kinerja
+}
+
+func bacaAngkaValid(pembaca *bufio.Reader, prompt string, batasMin int, batasMaks int) int {
+	for {
+		mentah := bacaBaris(pembaca, prompt)
+		angka, err := strconv.Atoi(mentah)
+		if err != nil {
+			fmt.Println("  [!] Masukkan angka bulat yang valid.")
+			continue
+		}
+		if angka < batasMin || (batasMaks >= batasMin && angka > batasMaks) {
+			if batasMaks >= batasMin {
+				fmt.Printf("  [!] Angka harus berada di rentang %d - %d.\n", batasMin, batasMaks)
+			} else {
+				fmt.Printf("  [!] Angka minimal %d.\n", batasMin)
+			}
+			continue
+		}
+		return angka
+	}
+}
+
+func ambilPersentaseKinerja(kinerja string) float64 {
+	switch kinerja {
+	case "A":
+		return 0.20
+	case "B":
+		return 0.10
+	case "C":
+		return 0.00
+	case "D":
+		return -0.05
+	default:
+		return 0.00
+	}
+}
+
+func hitungGaji(k *Karyawan) error {
+	aturan, ada := daftarJabatan[k.Jabatan]
+	if !ada {
+		return fmt.Errorf("jabatan '%s' tidak dikenali", k.Jabatan)
+	}
+
+	if k.HariKerja <= 0 {
+		k.HariKerja = 22
+	}
+	if k.HariHadir < 0 || k.HariHadir > k.HariKerja {
+		return fmt.Errorf("jumlah hadir (%d) di luar rentang 0..%d", k.HariHadir, k.HariKerja)
+	}
+
+	hariAbsen := k.HariKerja - k.HariHadir
+	gajiHarian := aturan.GajiPokok / int64(k.HariKerja)
+	persen := ambilPersentaseKinerja(k.Kinerja)
+
+	k.GajiPokok = aturan.GajiPokok
+	k.TunjanganJabatan = aturan.TunjanganJabatan
+	k.TunjanganHadir = aturan.UangMakanHarian * int64(k.HariHadir)
+	k.BonusKinerja = int64(float64(aturan.GajiPokok) * persen)
+	k.PotonganAbsen = gajiHarian * int64(hariAbsen)
+
+	if hariAbsen == 0 {
+		k.TunjanganHadir += 250_000
+	}
+
+	bersih := k.GajiPokok + k.TunjanganJabatan + k.TunjanganHadir + k.BonusKinerja - k.PotonganAbsen
+	if bersih < 0 {
+		bersih = 0
+	}
+	k.GajiBersih = bersih
+
+	return nil
+}
+
+func formatRupiah(jumlah int64) string {
+	negatif := jumlah < 0
+	if negatif {
+		jumlah = -jumlah
+	}
+
+	teks := strconv.FormatInt(jumlah, 10)
+	var bagian []string
+	for len(teks) > 3 {
+		bagian = append([]string{teks[len(teks)-3:]}, bagian...)
+		teks = teks[:len(teks)-3]
+	}
+	bagian = append([]string{teks}, bagian...)
+
+	hasil := "Rp" + strings.Join(bagian, ".")
+	if negatif {
+		return "-" + hasil
+	}
+	return hasil
+}
+
+func cetakSlip(k Karyawan) {
+	aturan := daftarJabatan[k.Jabatan]
+	status := "Perlu Evaluasi"
+	if k.HariHadir == k.HariKerja && (k.Kinerja == "A" || k.Kinerja == "B") {
+		status = "Teladan"
+	} else if k.GajiBersih >= 8_000_000 {
+		status = "Optimal"
+	}
+
+	fmt.Println("\n==========================================")
+	fmt.Println("             SLIP GAJI KARYAWAN           ")
+	fmt.Println("==========================================")
+	fmt.Printf("Nama                : %s\n", k.Nama)
+	fmt.Printf("Jabatan             : %s\n", aturan.Label)
+	fmt.Printf("Kehadiran           : %d / %d hari\n", k.HariHadir, k.HariKerja)
+	fmt.Printf("Rating Kinerja      : %s\n", k.Kinerja)
+	fmt.Printf("Status              : %s\n", status)
+	fmt.Println("------------------------------------------")
+	fmt.Printf("Gaji Pokok          : %s\n", formatRupiah(k.GajiPokok))
+	fmt.Printf("Tunjangan Jabatan   : %s\n", formatRupiah(k.TunjanganJabatan))
+	fmt.Printf("Tunjangan Kehadiran : %s\n", formatRupiah(k.TunjanganHadir))
+	fmt.Printf("Bonus/Adj. Kinerja  : %s\n", formatRupiah(k.BonusKinerja))
+	fmt.Printf("Potongan Absen      : -%s\n", formatRupiah(k.PotonganAbsen))
+	fmt.Println("------------------------------------------")
+	fmt.Printf("GAJI BERSIH         : %s\n", formatRupiah(k.GajiBersih))
+	fmt.Println("==========================================")
+}
+
+func cetakRekap(semuaKaryawan []Karyawan) {
+	if len(semuaKaryawan) == 0 {
+		fmt.Println("\nBelum ada data gaji yang dihitung.")
+		return
+	}
+
+	var totalPengeluaran int64
+	fmt.Println("\n================ REKAP GAJI ================")
+	for i, k := range semuaKaryawan {
+		totalPengeluaran += k.GajiBersih
+		fmt.Printf("%d. %-18s | %-7s | %s\n", i+1, k.Nama, strings.ToUpper(k.Jabatan), formatRupiah(k.GajiBersih))
+	}
+	fmt.Println("------------------------------------------")
+	fmt.Printf("Total Karyawan      : %d orang\n", len(semuaKaryawan))
+	fmt.Printf("Total Pengeluaran   : %s\n", formatRupiah(totalPengeluaran))
+	fmt.Println("==========================================")
+}
+
+func main() {
+	pembaca := bufio.NewReader(os.Stdin)
+	var daftarGaji []Karyawan
+
+	berjalan := true
+	for berjalan {
+		fmt.Println("\n--- MENU PENGHITUNGAN GAJI ---")
+		fmt.Println("1. Input & Hitung Gaji Karyawan")
+		fmt.Println("2. Lihat Rekap Semua Karyawan")
+		fmt.Println("3. Keluar")
+
+		pilihan := bacaBaris(pembaca, "Pilih menu (1/2/3): ")
+
+		switch pilihan {
+		case "1":
+			nama := bacaTidakKosong(pembaca, "Nama karyawan: ")
+			jabatan := bacaJabatanValid(pembaca)
+			hariKerja := bacaAngkaValid(pembaca, "Total hari kerja efektif (misal 22): ", 1, 31)
+			hariHadir := bacaAngkaValid(pembaca, "Jumlah hari hadir: ", 0, hariKerja)
+			kinerja := bacaKinerjaValid(pembaca)
+
+			k := Karyawan{
+				Nama:      nama,
+				Jabatan:   jabatan,
+				HariHadir: hariHadir,
+				HariKerja: hariKerja,
+				Kinerja:   kinerja,
+			}
+
+			if err := hitungGaji(&k); err != nil {
+				fmt.Println("Error:", err)
+				continue
+			}
+
+			daftarGaji = append(daftarGaji, k)
+			cetakSlip(k)
+
+		case "2":
+			cetakRekap(daftarGaji)
+
+		case "3":
+			berjalan = false
+			fmt.Println("Program selesai. Terima kasih.")
+
+		default:
+			fmt.Println("  [!] Pilihan menu tidak valid.")
+		}
+	}
+}
